@@ -1,0 +1,67 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  * {
+    @apply border-navy-700;
+  }
+  body {
+    @apply bg-navy-950 text-slate-200 antialiased;
+  }
+  ::-webkit-scrollbar {
+    @apply h-2 w-2;
+  }
+  ::-webkit-scrollbar-track {
+    @apply bg-navy-950;
+  }
+  ::-webkit-scrollbar-thumb {
+    @apply rounded-full bg-navy-600;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    @apply bg-navy-500;
+  }
+}
+
+@layer components {
+  .card {
+    @apply rounded-2xl border border-navy-700 bg-navy-900/80 p-5 shadow-card backdrop-blur-sm;
+  }
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-royal-500/40 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .btn-primary {
+    @apply btn bg-royal-500 text-white hover:bg-royal-600 hover:shadow-glow;
+  }
+  .btn-secondary {
+    @apply btn border border-navy-600 bg-navy-800 text-slate-200 hover:bg-navy-700;
+  }
+  .btn-danger {
+    @apply btn bg-danger-500 text-white hover:bg-danger-600;
+  }
+  .btn-success {
+    @apply btn bg-success-500 text-white hover:bg-success-600;
+  }
+  .btn-gold {
+    @apply btn bg-gold-500 text-navy-900 hover:bg-gold-600 hover:shadow-glow-gold;
+  }
+  .input {
+    @apply w-full rounded-xl border border-navy-600 bg-navy-800 px-4 py-2.5 text-sm text-slate-100 placeholder-slate-500 transition-colors focus:border-royal-500 focus:outline-none focus:ring-2 focus:ring-royal-500/30;
+  }
+  .label {
+    @apply mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-400;
+  }
+  .table-base {
+    @apply w-full text-left text-sm;
+  }
+  .table-th {
+    @apply whitespace-nowrap border-b border-navy-700 px-4 py-3 text-xs font-semibold uppercase tracking-wider text-slate-400;
+  }
+  .table-td {
+    @apply whitespace-nowrap px-4 py-3 text-slate-300;
+  }
+  .table-tr {
+    @apply transition-colors hover:bg-navy-800/50;
+  }
+}
+
