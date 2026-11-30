@@ -34,6 +34,12 @@ export default {
           500: '#EF4444',
           600: '#DC2626',
         },
+        red: {
+          400: '#F87171',
+          500: '#EF4444',
+          600: '#DC2626',
+          700: '#B91C1C',
+        },
       },
       fontFamily: {
         sans: ['Inter', 'ui-sans-serif', 'system-ui', 'sans-serif'],
@@ -42,6 +48,7 @@ export default {
       boxShadow: {
         glow: '0 0 30px rgba(37, 99, 235, 0.35)',
         'glow-gold': '0 0 30px rgba(255, 215, 0, 0.25)',
+        'glow-red': '0 0 30px rgba(239, 68, 68, 0.45)',
         card: '0 4px 24px rgba(0, 0, 0, 0.4)',
       },
       animation: {

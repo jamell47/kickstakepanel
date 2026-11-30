@@ -23,6 +23,7 @@ interface Match {
   maxPlayers: number;
   status: string;
   creator: { id: string; username: string; avatarUrl: string | null } | null;
+  opponent: { id: string; username: string; avatarUrl: string | null } | null;
   winner: { id: string; username: string } | null;
   winnerId: string | null;
   playerCount: number;
@@ -30,6 +31,7 @@ interface Match {
   startedAt: string | null;
   completedAt: string | null;
   createdAt: string;
+  updatedAt: string;
   countdownStartedAt: string | null;
   expiresAt: string | null;
   resultSubmissionStartedAt: string | null;
@@ -54,6 +56,54 @@ interface ListResponse {
   pages: number;
 }
 
+interface SummaryStats {
+  total: number;
+  active: number;
+  completed: number;
+  cancelled: number;
+  disputed: number;
+  totalStaked: number;
+  totalPrizePool: number;
+  activeStakes: number;
+}
+
+type DateFilter = '' | 'today' | 'yesterday' | '7days' | '30days';
+type SortOption = 'createdAt_desc' | 'createdAt_asc' | 'entryFee_desc' | 'entryFee_asc' | 'updatedAt_desc';
+
+function getDateRange(filter: DateFilter): { startDate?: string; endDate?: string } {
+  const now = new Date();
+  const start = new Date();
+  const end = new Date();
+
+  switch (filter) {
+    case 'today':
+      start.setHours(0, 0, 0, 0);
+      end.setHours(23, 59, 59, 999);
+      return { startDate: start.toISOString(), endDate: end.toISOString() };
+    case 'yesterday':
+      start.setDate(now.getDate() - 1);
+      start.setHours(0, 0, 0, 0);
+      end.setDate(now.getDate() - 1);
+      end.setHours(23, 59, 59, 999);
+      return { startDate: start.toISOString(), endDate: end.toISOString() };
+    case '7days':
+      start.setDate(now.getDate() - 7);
+      start.setHours(0, 0, 0, 0);
+      return { startDate: start.toISOString() };
+    case '30days':
+      start.setDate(now.getDate() - 30);
+      start.setHours(0, 0, 0, 0);
+      return { startDate: start.toISOString() };
+    default:
+      return {};
+  }
+}
+
+function parseSort(sort: SortOption): { sortBy: string; sortOrder: string } {
+  const [sortBy, sortOrder] = sort.split('_');
+  return { sortBy, sortOrder };
+}
+
 export default function MatchesPage() {
   const qc = useQueryClient();
   const toast = useToast();
@@ -61,12 +111,16 @@ export default function MatchesPage() {
   const [gameMode, setGameMode] = useState('');
   const [search, setSearch] = useState('');
   const [debounced, setDebounced] = useState('');
+  const [dateFilter, setDateFilter] = useState<DateFilter>('');
+  const [sort, setSort] = useState<SortOption>('createdAt_desc');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [selected, setSelected] = useState<Match | null>(null);
   const [override, setOverride] = useState<Match | null>(null);
   const [winnerId, setWinnerId] = useState('');
   const [confirmRefund, setConfirmRefund] = useState<Match | null>(null);
+  const [cancelMatch, setCancelMatch] = useState<Match | null>(null);
+  const [cancelReason, setCancelReason] = useState('');
   const [reviewDecision, setReviewDecision] = useState<Match | null>(null);
   const [selectedDecision, setSelectedDecision] = useState<string>('PLAYER_A_WON');
   const [decisionNotes, setDecisionNotes] = useState('');
@@ -77,12 +131,19 @@ export default function MatchesPage() {
   const [reviewEvidence, setReviewEvidence] = useState<Array<{ id: string; userId: string; type: string; url: string; createdAt: string; user?: { username: string } | null }>>([]);
   const [reviewSubmissions, setReviewSubmissions] = useState<Array<{ id: string; userId: string; result: string; submittedAt: string; user?: { username: string } | null }>>([]);
 
-  const { data, isLoading, error, isError } = useFetch<ListResponse>(
-    ['admin', 'matches', status, gameMode, debounced, String(page), String(pageSize)],
-    `/admin/matches?status=${status}&gameMode=${gameMode}&search=${encodeURIComponent(debounced)}&page=${page}&pageSize=${pageSize}`
+  const { sortBy, sortOrder } = parseSort(sort);
+  const dateRange = getDateRange(dateFilter);
+
+  const { data, isLoading, error, isError, refetch } = useFetch<ListResponse>(
+    ['admin', 'matches', status, gameMode, debounced, dateFilter, sort, String(page), String(pageSize)],
+    `/admin/matches?status=${status}&gameMode=${gameMode}&search=${encodeURIComponent(debounced)}&startDate=${encodeURIComponent(dateRange.startDate ?? '')}&endDate=${encodeURIComponent(dateRange.endDate ?? '')}&sortBy=${sortBy}&sortOrder=${sortOrder}&page=${page}&pageSize=${pageSize}`
   );
 
-  // Fetch evidence and submissions when review modal opens
+  const { data: statsData, isLoading: statsLoading } = useFetch<SummaryStats>(
+    ['admin', 'matches', 'stats', dateFilter],
+    `/admin/matches/stats/summary?startDate=${encodeURIComponent(dateRange.startDate ?? '')}&endDate=${encodeURIComponent(dateRange.endDate ?? '')}`
+  );
+
   useEffect(() => {
     if (!reviewDecision) {
       setReviewEvidence([]);
@@ -140,6 +201,20 @@ export default function MatchesPage() {
     }
   };
 
+  const handleCancel = async () => {
+    if (!cancelMatch) return;
+    try {
+      await runAction(`/admin/matches/${cancelMatch.id}/decision`, { action: 'CANCEL', reason: cancelReason });
+      toast.success('Match cancelled and players refunded');
+      qc.invalidateQueries({ queryKey: ['admin', 'matches'] });
+    } catch (e) {
+      toast.error((e as any)?.response?.data?.message ?? 'Action failed');
+    } finally {
+      setCancelMatch(null);
+      setCancelReason('');
+    }
+  };
+
   const handleReviewDecision = async () => {
     if (!reviewDecision) return;
     try {
@@ -171,68 +246,123 @@ export default function MatchesPage() {
   };
 
   const items = data?.items ?? [];
+  const stats = statsData;
+
+  const canCancel = (m: Match) => !['CANCELLED', 'COMPLETED', 'SETTLED'].includes(m.status);
 
   return (
     <div>
       <PageHeader
-        title="Matches"
-        subtitle={`${data?.total ?? 0} matches`}
+        title="Match Management"
+        subtitle="View and manage all matches"
         actions={
-          <div className="flex flex-wrap gap-2">
-            <input
-              value={search}
-              onChange={(e) => {
-                setSearch(e.target.value);
-                setTimeout(() => { setDebounced(e.target.value); setPage(1); }, 300);
-              }}
-              placeholder="Search title…"
-              className="input !w-52"
-            />
-            <select value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }} className="input !w-40">
-              <option value="">All Statuses</option>
-              <option value="OPEN">Open</option>
-              <option value="IN_PROGRESS">In Progress</option>
-              <option value="RESULT_PENDING">Result Pending</option>
-              <option value="UNDER_REVIEW">Under Review</option>
-              <option value="COMPLETED">Completed</option>
-              <option value="CANCELLED">Cancelled</option>
-            </select>
-            <select value={gameMode} onChange={(e) => { setGameMode(e.target.value); setPage(1); }} className="input !w-40">
-              <option value="">All Modes</option>
-              <option value="1v1">1v1</option>
-              <option value="2v2">2v2</option>
-              <option value="3v3">3v3</option>
-              <option value="Tournament">Tournament</option>
-              <option value="Custom">Custom</option>
-            </select>
-          </div>
+          <button onClick={() => refetch()} className="btn-secondary flex items-center gap-2">
+            <span>↻</span> Refresh
+          </button>
         }
       />
+
+      <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
+        <div className="rounded-xl border border-navy-700 bg-navy-800/50 p-4">
+          <p className="text-xs text-slate-500">Total Matches</p>
+          <p className="text-2xl font-bold text-white">{statsLoading ? '—' : (stats?.total ?? 0).toLocaleString()}</p>
+        </div>
+        <div className="rounded-xl border border-navy-700 bg-navy-800/50 p-4">
+          <p className="text-xs text-slate-500">Active</p>
+          <p className="text-2xl font-bold text-royal-400">{statsLoading ? '—' : (stats?.active ?? 0).toLocaleString()}</p>
+        </div>
+        <div className="rounded-xl border border-navy-700 bg-navy-800/50 p-4">
+          <p className="text-xs text-slate-500">Completed</p>
+          <p className="text-2xl font-bold text-success-400">{statsLoading ? '—' : (stats?.completed ?? 0).toLocaleString()}</p>
+        </div>
+        <div className="rounded-xl border border-navy-700 bg-navy-800/50 p-4">
+          <p className="text-xs text-slate-500">Cancelled</p>
+          <p className="text-2xl font-bold text-danger-400">{statsLoading ? '—' : (stats?.cancelled ?? 0).toLocaleString()}</p>
+        </div>
+        <div className="rounded-xl border border-navy-700 bg-navy-800/50 p-4">
+          <p className="text-xs text-slate-500">Disputed</p>
+          <p className="text-2xl font-bold text-gold-400">{statsLoading ? '—' : (stats?.disputed ?? 0).toLocaleString()}</p>
+        </div>
+        <div className="rounded-xl border border-navy-700 bg-navy-800/50 p-4">
+          <p className="text-xs text-slate-500">Total Staked</p>
+          <p className="text-lg font-bold text-white">{statsLoading ? '—' : formatKES(stats?.totalStaked ?? 0)}</p>
+        </div>
+        <div className="rounded-xl border border-navy-700 bg-navy-800/50 p-4">
+          <p className="text-xs text-slate-500">Active Stakes</p>
+          <p className="text-lg font-bold text-gold-400">{statsLoading ? '—' : formatKES(stats?.activeStakes ?? 0)}</p>
+        </div>
+      </div>
+
+      <div className="mb-4 flex flex-wrap gap-2">
+        <input
+          value={search}
+          onChange={(e) => {
+            setSearch(e.target.value);
+            setTimeout(() => { setDebounced(e.target.value); setPage(1); }, 300);
+          }}
+          placeholder="🔍 Search by ID, title, creator, opponent..."
+          className="input !w-64"
+        />
+        <select value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }} className="input !w-40">
+          <option value="">All Statuses</option>
+          <option value="OPEN">Open</option>
+          <option value="WAITING_FOR_PLAYER">Waiting for Player</option>
+          <option value="WAITING_FOR_ROOM">Waiting for Room</option>
+          <option value="IN_PROGRESS">In Progress</option>
+          <option value="PLAYING">Playing</option>
+          <option value="RESULT_PENDING">Result Pending</option>
+          <option value="UNDER_REVIEW">Under Review</option>
+          <option value="DISPUTED">Disputed</option>
+          <option value="COMPLETED">Completed</option>
+          <option value="CANCELLED">Cancelled</option>
+          <option value="EXPIRED">Expired</option>
+        </select>
+        <select value={gameMode} onChange={(e) => { setGameMode(e.target.value); setPage(1); }} className="input !w-32">
+          <option value="">All Modes</option>
+          <option value="1v1">1v1</option>
+          <option value="2v2">2v2</option>
+          <option value="3v3">3v3</option>
+          <option value="Tournament">Tournament</option>
+          <option value="Custom">Custom</option>
+        </select>
+        <select value={dateFilter} onChange={(e) => { setDateFilter(e.target.value as DateFilter); setPage(1); }} className="input !w-40">
+          <option value="">All Time</option>
+          <option value="today">Today</option>
+          <option value="yesterday">Yesterday</option>
+          <option value="7days">Last 7 Days</option>
+          <option value="30days">Last 30 Days</option>
+        </select>
+        <select value={sort} onChange={(e) => { setSort(e.target.value as SortOption); setPage(1); }} className="input !w-44">
+          <option value="createdAt_desc">Newest First</option>
+          <option value="createdAt_asc">Oldest First</option>
+          <option value="entryFee_desc">Highest Stake</option>
+          <option value="entryFee_asc">Lowest Stake</option>
+          <option value="updatedAt_desc">Recently Updated</option>
+        </select>
+      </div>
 
       {isLoading ? (
         <Loader label="Loading matches…" />
       ) : isError ? (
         <div className="rounded-xl border border-danger-500/30 bg-danger-500/10 p-6 text-center">
-          <p className="text-danger-400 font-medium">Failed to load matches</p>
-          <p className="text-sm text-slate-400 mt-2">{(error as Error)?.message ?? 'Unknown error'}</p>
-          <button onClick={() => window.location.reload()} className="btn-secondary mt-4">Retry</button>
+          <p className="text-danger-400 font-medium">Unable to load matches</p>
+          <p className="text-sm text-slate-400 mt-2">Please check your connection and try again.</p>
+          <button onClick={() => refetch()} className="btn-secondary mt-4">Retry</button>
         </div>
       ) : !items.length ? (
-        <EmptyState icon="🎮" title="No matches" message="There are no matches to display." />
+        <EmptyState icon="🎮" title="No matches found" message={debounced || status || dateFilter ? 'There are no matches matching your current filters.' : 'Matches created by players will appear here.'} />
       ) : (
         <>
-          <div className="card overflow-x-auto !p-0">
+          <div className="hidden md:block card overflow-x-auto !p-0">
             <table className="table-base">
               <thead>
                 <tr>
-                  <th className="table-th">Match</th>
+                  <th className="table-th">Match ID</th>
                   <th className="table-th">Creator</th>
-                  <th className="table-th">Mode / Platform</th>
-                  <th className="table-th">Entry Fee</th>
-                  <th className="table-th">Prize Pool</th>
-                  <th className="table-th">Players</th>
+                  <th className="table-th">Opponent</th>
+                  <th className="table-th">Stake</th>
+                  <th className="table-th">Total Pot</th>
                   <th className="table-th">Status</th>
-                  <th className="table-th">Winner</th>
                   <th className="table-th">Created</th>
                   <th className="table-th">Actions</th>
                 </tr>
@@ -241,38 +371,49 @@ export default function MatchesPage() {
                 {items.map((m) => (
                   <tr key={m.id} className="table-tr">
                     <td className="table-td">
-                      <p className="font-semibold text-white">{m.title}</p>
-                      <p className="text-xs text-slate-500">#{m.id.slice(0, 8)}</p>
+                      <p className="font-mono text-xs text-slate-400">#{m.id.slice(0, 8)}</p>
+                      <p className="text-sm text-white">{m.title}</p>
                     </td>
                     <td className="table-td">
                       <div className="flex items-center gap-2">
                         <Avatar src={m.creator?.avatarUrl} name={m.creator?.username} size={28} />
-                        <span className="text-sm">{m.creator?.username ?? '—'}</span>
+                        <div>
+                          <p className="text-sm text-white">{m.creator?.username ?? '—'}</p>
+                          <p className="text-xs text-slate-500">@{m.creator?.username}</p>
+                        </div>
                       </div>
                     </td>
                     <td className="table-td">
-                      <span className="mr-1 rounded bg-navy-800 px-1.5 py-0.5 text-xs text-royal-400">{m.gameMode}</span>
-                      <span className="text-xs text-slate-400">{m.platform}</span>
+                      {m.opponent ? (
+                        <div className="flex items-center gap-2">
+                          <Avatar src={m.opponent?.avatarUrl} name={m.opponent?.username} size={28} />
+                          <span className="text-sm text-white">{m.opponent.username}</span>
+                        </div>
+                      ) : (
+                        <span className="text-sm text-slate-500 italic">Waiting for opponent</span>
+                      )}
                     </td>
-                    <td className="table-td">{formatKES(m.entryFee)}</td>
+                    <td className="table-td">
+                      <p className="text-sm text-white">{formatKES(m.entryFee)}</p>
+                    </td>
                     <td className="table-td font-semibold text-gold-400">{formatKES(m.prizePool)}</td>
-                    <td className="table-td">{m.playerCount} / {m.maxPlayers}</td>
                     <td className="table-td"><Badge status={m.status} /></td>
-                    <td className="table-td">
-                      {m.winner ? <span className="text-success-400">🏆 {m.winner.username}</span> : <span className="text-slate-500">—</span>}
+                    <td className="table-td text-xs text-slate-400">
+                      <p>{timeAgo(m.createdAt)}</p>
+                      <p className="text-slate-600">{formatDate(m.createdAt)}</p>
                     </td>
-                    <td className="table-td text-xs text-slate-400">{timeAgo(m.createdAt)}</td>
                     <td className="table-td">
-                      <div className="flex gap-1">
-                        <button onClick={() => setSelected(m)} title="View" className="rounded-lg border border-navy-600 bg-navy-800 px-2 py-1 text-xs hover:bg-navy-700">👁</button>
+                      <div className="flex gap-1 flex-wrap">
+                        <button onClick={() => setSelected(m)} title="View" className="rounded-lg border border-navy-600 bg-navy-800 px-2 py-1 text-xs hover:bg-navy-700">👁 View</button>
+                        {canCancel(m) && (
+                          <button onClick={() => setCancelMatch(m)} title="Cancel match" className="rounded-lg border border-danger-500/30 bg-danger-500/10 px-2 py-1 text-xs hover:bg-danger-500/20 text-danger-400">✕ Cancel</button>
+                        )}
                         {(m.status === 'IN_PROGRESS' || m.status === 'COMPLETED') && (
                           <button onClick={() => setOverride(m)} title="Override winner" className="rounded-lg border border-navy-600 bg-navy-800 px-2 py-1 text-xs hover:bg-navy-700">🏆</button>
                         )}
                         {(m.status === 'RESULT_PENDING' || m.status === 'UNDER_REVIEW' || m.status === 'DISPUTED') && (
                           <button onClick={() => setReviewDecision(m)} title="Review match" className="rounded-lg border border-gold-500/30 bg-gold-500/10 px-2 py-1 text-xs hover:bg-gold-500/20">⚖️</button>
                         )}
-                        <button onClick={() => setConfirmRefund(m)} title="Refund players" className="rounded-lg border border-danger-500/30 bg-danger-500/10 px-2 py-1 text-xs hover:bg-danger-500/20">💰</button>
-                        <button onClick={() => setFairPlayMatch(m)} title="Flag fair play" className="rounded-lg border border-orange-500/30 bg-orange-500/10 px-2 py-1 text-xs hover:bg-orange-500/20">⚠️</button>
                       </div>
                     </td>
                   </tr>
@@ -280,6 +421,55 @@ export default function MatchesPage() {
               </tbody>
             </table>
           </div>
+
+          <div className="md:hidden space-y-3">
+            {items.map((m) => (
+              <div key={m.id} className="rounded-xl border border-navy-700 bg-navy-800/50 p-4">
+                <div className="flex items-start justify-between mb-3">
+                  <div>
+                    <p className="font-mono text-xs text-slate-500">#{m.id.slice(0, 8)}</p>
+                    <p className="font-semibold text-white">{m.title}</p>
+                  </div>
+                  <Badge status={m.status} />
+                </div>
+                <div className="grid grid-cols-2 gap-3 mb-3">
+                  <div>
+                    <p className="text-xs text-slate-500">Creator</p>
+                    <div className="flex items-center gap-2 mt-1">
+                      <Avatar src={m.creator?.avatarUrl} name={m.creator?.username} size={24} />
+                      <span className="text-sm text-white">{m.creator?.username ?? '—'}</span>
+                    </div>
+                  </div>
+                  <div>
+                    <p className="text-xs text-slate-500">Opponent</p>
+                    {m.opponent ? (
+                      <div className="flex items-center gap-2 mt-1">
+                        <Avatar src={m.opponent?.avatarUrl} name={m.opponent?.username} size={24} />
+                        <span className="text-sm text-white">{m.opponent.username}</span>
+                      </div>
+                    ) : (
+                      <p className="text-sm text-slate-500 italic mt-1">Waiting</p>
+                    )}
+                  </div>
+                  <div>
+                    <p className="text-xs text-slate-500">Stake</p>
+                    <p className="text-sm font-medium text-white">{formatKES(m.entryFee)}</p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-slate-500">Total Pot</p>
+                    <p className="text-sm font-medium text-gold-400">{formatKES(m.prizePool)}</p>
+                  </div>
+                </div>
+                <div className="flex gap-2 flex-wrap">
+                  <button onClick={() => setSelected(m)} className="rounded-lg border border-navy-600 bg-navy-800 px-3 py-1.5 text-xs hover:bg-navy-700 text-white">👁 View</button>
+                  {canCancel(m) && (
+                    <button onClick={() => setCancelMatch(m)} className="rounded-lg border border-danger-500/30 bg-danger-500/10 px-3 py-1.5 text-xs hover:bg-danger-500/20 text-danger-400">✕ Cancel</button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+
           {data && (
             <Pagination
               page={data.page}
@@ -298,6 +488,10 @@ export default function MatchesPage() {
           <div className="space-y-5">
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               <div className="rounded-xl border border-navy-700 bg-navy-800/50 p-3">
+                <p className="text-xs text-slate-500">Match ID</p>
+                <p className="font-mono text-sm text-white">#{selected.id.slice(0, 8)}</p>
+              </div>
+              <div className="rounded-xl border border-navy-700 bg-navy-800/50 p-3">
                 <p className="text-xs text-slate-500">Entry Fee</p>
                 <p className="font-bold text-white">{formatKES(selected.entryFee)}</p>
               </div>
@@ -309,34 +503,87 @@ export default function MatchesPage() {
                 <p className="text-xs text-slate-500">Status</p>
                 <Badge status={selected.status} />
               </div>
-              <div className="rounded-xl border border-navy-700 bg-navy-800/50 p-3">
-                <p className="text-xs text-slate-500">Winner</p>
-                <p className="text-sm text-white">{selected.winner ? `🏆 ${selected.winner.username}` : '—'}</p>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="rounded-xl border border-navy-700 bg-navy-800/50 p-4">
+                <p className="text-xs text-slate-500 mb-2">Creator</p>
+                <div className="flex items-center gap-3">
+                  <Avatar src={selected.creator?.avatarUrl} name={selected.creator?.username} size={40} />
+                  <div>
+                    <p className="font-medium text-white">{selected.creator?.username ?? '—'}</p>
+                    <p className="text-xs text-slate-500">@{selected.creator?.username}</p>
+                  </div>
+                </div>
+              </div>
+              <div className="rounded-xl border border-navy-700 bg-navy-800/50 p-4">
+                <p className="text-xs text-slate-500 mb-2">Opponent</p>
+                {selected.opponent ? (
+                  <div className="flex items-center gap-3">
+                    <Avatar src={selected.opponent?.avatarUrl} name={selected.opponent?.username} size={40} />
+                    <div>
+                      <p className="font-medium text-white">{selected.opponent.username}</p>
+                      <p className="text-xs text-slate-500">@{selected.opponent.username}</p>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-sm text-slate-500 italic">Waiting for opponent</p>
+                )}
               </div>
             </div>
 
-            {(selected.startedAt || selected.countdownStartedAt || selected.expiresAt || selected.resultSubmissionStartedAt || selected.resultSubmissionEndsAt) && (
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                {selected.startedAt && (
-                  <div className="rounded-xl border border-navy-700 bg-navy-800/50 p-3">
-                    <p className="text-xs text-slate-500">Started At</p>
-                    <p className="text-sm text-white">{formatDate(selected.startedAt)}</p>
-                  </div>
-                )}
-                {selected.expiresAt && (
-                  <div className="rounded-xl border border-navy-700 bg-navy-800/50 p-3">
-                    <p className="text-xs text-slate-500">Match Ends</p>
-                    <p className="text-sm text-white">{formatDate(selected.expiresAt)}</p>
-                  </div>
-                )}
-                {selected.resultSubmissionEndsAt && (
-                  <div className="rounded-xl border border-navy-700 bg-navy-800/50 p-3">
-                    <p className="text-xs text-slate-500">Evidence Deadline</p>
-                    <p className="text-sm text-white">{formatDate(selected.resultSubmissionEndsAt)}</p>
-                  </div>
-                )}
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+              <div className="rounded-xl border border-navy-700 bg-navy-800/50 p-3">
+                <p className="text-xs text-slate-500">Creator Stake</p>
+                <p className="font-bold text-white">{formatKES(selected.entryFee)}</p>
               </div>
-            )}
+              <div className="rounded-xl border border-navy-700 bg-navy-800/50 p-3">
+                <p className="text-xs text-slate-500">Opponent Stake</p>
+                <p className="font-bold text-white">{selected.opponent ? formatKES(selected.entryFee) : '—'}</p>
+              </div>
+              <div className="rounded-xl border border-navy-700 bg-navy-800/50 p-3">
+                <p className="text-xs text-slate-500">Total Pot</p>
+                <p className="font-bold text-gold-400">{formatKES(selected.prizePool)}</p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+              {selected.createdAt && (
+                <div className="rounded-xl border border-navy-700 bg-navy-800/50 p-3">
+                  <p className="text-xs text-slate-500">Created</p>
+                  <p className="text-sm text-white">{formatDate(selected.createdAt)}</p>
+                </div>
+              )}
+              {selected.startedAt && (
+                <div className="rounded-xl border border-navy-700 bg-navy-800/50 p-3">
+                  <p className="text-xs text-slate-500">Started</p>
+                  <p className="text-sm text-white">{formatDate(selected.startedAt)}</p>
+                </div>
+              )}
+              {selected.expiresAt && (
+                <div className="rounded-xl border border-navy-700 bg-navy-800/50 p-3">
+                  <p className="text-xs text-slate-500">Match Ends</p>
+                  <p className="text-sm text-white">{formatDate(selected.expiresAt)}</p>
+                </div>
+              )}
+              {selected.completedAt && (
+                <div className="rounded-xl border border-navy-700 bg-navy-800/50 p-3">
+                  <p className="text-xs text-slate-500">Completed</p>
+                  <p className="text-sm text-white">{formatDate(selected.completedAt)}</p>
+                </div>
+              )}
+              {selected.resultSubmissionEndsAt && (
+                <div className="rounded-xl border border-navy-700 bg-navy-800/50 p-3">
+                  <p className="text-xs text-slate-500">Evidence Deadline</p>
+                  <p className="text-sm text-white">{formatDate(selected.resultSubmissionEndsAt)}</p>
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-xl border border-navy-700 bg-navy-800/50 p-3">
+              <p className="text-xs text-slate-500">Winner</p>
+              <p className="text-sm text-white">{selected.winner ? `🏆 ${selected.winner.username}` : '—'}</p>
+            </div>
 
             <div>
               <h4 className="mb-2 text-sm font-bold text-white">Players ({selected.players.length})</h4>
@@ -347,6 +594,7 @@ export default function MatchesPage() {
                       <Avatar src={p.user?.avatarUrl} name={p.user?.username} size={28} />
                       <span className="text-sm font-medium text-white">{p.user?.username ?? '—'}</span>
                       {selected.creator?.id === p.userId && <Badge tone="blue">Creator</Badge>}
+                      {selected.opponent?.id === p.userId && <Badge tone="purple">Opponent</Badge>}
                     </div>
                     <div className="flex items-center gap-2 text-xs text-slate-400">
                       {p.score !== null && p.score !== undefined && <span>Score: {p.score}</span>}
@@ -406,14 +654,42 @@ export default function MatchesPage() {
                 <p className="text-sm text-slate-500">No AI reviews for this match.</p>
               )}
             </div>
-
-            <p className="text-xs text-slate-500">
-              Created {formatDate(selected.createdAt)}
-              {selected.startedAt ? ` · Started ${formatDate(selected.startedAt)}` : ''}
-              {selected.completedAt ? ` · Completed ${formatDate(selected.completedAt)}` : ''}
-            </p>
           </div>
         )}
+      </Modal>
+
+      <Modal
+        open={!!cancelMatch}
+        onClose={() => { setCancelMatch(null); setCancelReason(''); }}
+        title="Cancel Match"
+        subtitle={cancelMatch?.title}
+        size="md"
+        footer={
+          <>
+            <button onClick={() => { setCancelMatch(null); setCancelReason(''); }} className="btn-secondary">Go Back</button>
+            <button onClick={handleCancel} className="btn-danger" disabled={!cancelReason.trim()}>Cancel Match & Refund</button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <div className="rounded-xl border border-danger-500/30 bg-danger-500/10 p-4">
+            <p className="text-sm text-danger-400 font-medium">⚠ Warning</p>
+            <p className="text-sm text-slate-400 mt-1">
+              This will cancel the match and refund KES {formatKES(cancelMatch?.entryFee ?? 0)} to all {cancelMatch?.playerCount ?? 0} player(s).
+            </p>
+          </div>
+          <div>
+            <label className="label">Cancellation Reason <span className="text-danger-400">*</span></label>
+            <textarea
+              className="input"
+              rows={3}
+              value={cancelReason}
+              onChange={(e) => setCancelReason(e.target.value)}
+              placeholder="Explain why this match is being cancelled..."
+            />
+            <p className="text-xs text-slate-500 mt-1">This reason will be recorded in the audit log.</p>
+          </div>
+        </div>
       </Modal>
 
       <Modal
@@ -462,7 +738,6 @@ export default function MatchesPage() {
       >
         {reviewDecision && (
           <div className="space-y-4">
-            {/* Match Info */}
             <div className="rounded-xl border border-navy-700 bg-navy-800/50 p-4">
               <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
                 <div>
@@ -484,11 +759,9 @@ export default function MatchesPage() {
               </div>
             </div>
 
-            {/* Side-by-Side Evidence Comparison */}
             <div>
               <h4 className="mb-3 text-sm font-bold text-white">Evidence Comparison</h4>
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                {/* Player A (Creator) */}
                 <div className="rounded-xl border border-navy-700 bg-navy-800/50 p-4">
                   <div className="mb-3 flex items-center gap-2">
                     <Avatar src={reviewDecision.creator?.avatarUrl} name={reviewDecision.creator?.username} size={32} />
@@ -516,12 +789,11 @@ export default function MatchesPage() {
                   )}
                 </div>
 
-                {/* Player B (Opponent) */}
                 <div className="rounded-xl border border-navy-700 bg-navy-800/50 p-4">
                   <div className="mb-3 flex items-center gap-2">
-                    <Avatar src={reviewDecision.players.find(p => p.userId !== reviewDecision.creator?.id)?.user?.avatarUrl} name={reviewDecision.players.find(p => p.userId !== reviewDecision.creator?.id)?.user?.username} size={32} />
+                    <Avatar src={reviewDecision.opponent?.avatarUrl} name={reviewDecision.opponent?.username} size={32} />
                     <div>
-                      <p className="font-medium text-white">{reviewDecision.players.find(p => p.userId !== reviewDecision.creator?.id)?.user?.username ?? 'Player B'}</p>
+                      <p className="font-medium text-white">{reviewDecision.opponent?.username ?? reviewDecision.players.find(p => p.userId !== reviewDecision.creator?.id)?.user?.username ?? 'Player B'}</p>
                       <p className="text-xs text-slate-500">Opponent</p>
                     </div>
                   </div>
@@ -546,7 +818,6 @@ export default function MatchesPage() {
               </div>
             </div>
 
-            {/* Result Submissions */}
             {reviewSubmissions.length > 0 && (
               <div>
                 <h4 className="mb-2 text-sm font-bold text-white">Result Submissions</h4>
@@ -561,7 +832,6 @@ export default function MatchesPage() {
               </div>
             )}
 
-            {/* Decision Form */}
             <div className="rounded-xl border border-gold-500/30 bg-gold-500/5 p-4">
               <h4 className="mb-3 text-sm font-bold text-white">Declare Result</h4>
               <div className="space-y-3">
@@ -569,7 +839,7 @@ export default function MatchesPage() {
                   <label className="label">Who won?</label>
                   <select className="input" value={selectedDecision} onChange={(e) => setSelectedDecision(e.target.value)}>
                     <option value="PLAYER_A_WON">{reviewDecision.creator?.username ?? 'Player A'} Wins</option>
-                    <option value="PLAYER_B_WON">{reviewDecision.players.find(p => p.userId !== reviewDecision.creator?.id)?.user?.username ?? 'Player B'} Wins</option>
+                    <option value="PLAYER_B_WON">{reviewDecision.opponent?.username ?? reviewDecision.players.find(p => p.userId !== reviewDecision.creator?.id)?.user?.username ?? 'Player B'} Wins</option>
                     <option value="DRAW">Draw</option>
                     <option value="VOID">Void / Refund Both</option>
                     <option value="DISPUTED">Escalate / Request More Evidence</option>
@@ -626,4 +896,3 @@ export default function MatchesPage() {
     </div>
   );
 }
-

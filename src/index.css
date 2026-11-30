@@ -39,11 +39,17 @@
   .btn-danger {
     @apply btn bg-danger-500 text-white hover:bg-danger-600;
   }
+  .btn-red {
+    @apply btn bg-red-500 text-white hover:bg-red-600 shadow-lg shadow-red-500/25 hover:shadow-xl hover:shadow-red-500/30 transition-shadow;
+  }
   .btn-success {
     @apply btn bg-success-500 text-white hover:bg-success-600;
   }
   .btn-gold {
     @apply btn bg-gold-500 text-navy-900 hover:bg-gold-600 hover:shadow-glow-gold;
+  }
+  .btn-outline-red {
+    @apply btn border border-red-500/30 bg-red-500/10 text-red-400 hover:bg-red-500/20;
   }
   .input {
     @apply w-full rounded-xl border border-navy-600 bg-navy-800 px-4 py-2.5 text-sm text-slate-100 placeholder-slate-500 transition-colors focus:border-royal-500 focus:outline-none focus:ring-2 focus:ring-royal-500/30;

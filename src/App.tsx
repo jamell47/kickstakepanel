@@ -7,6 +7,7 @@ import UsersPage from './pages/Users';
 import ChallengesPage from './pages/Challenges';
 import MatchesPage from './pages/Matches';
 import MatchReviewsPage from './pages/MatchReviews';
+import MatchReviewPage from './pages/MatchReview';
 import TournamentsPage from './pages/Tournaments';
 import SocialPage from './pages/Social';
 import WalletPage from './pages/Wallet';
@@ -45,6 +46,7 @@ export default function App() {
         <Route path="challenges" element={<ChallengesPage />} />
         <Route path="matches" element={<MatchesPage />} />
         <Route path="match-reviews" element={<MatchReviewsPage />} />
+        <Route path="match-reviews/:matchId" element={<MatchReviewPage />} />
         <Route path="tournaments" element={<TournamentsPage />} />
         <Route path="social" element={<SocialPage />} />
         <Route path="wallet" element={<WalletPage />} />

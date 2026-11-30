@@ -46,11 +46,11 @@ const statusTone: Record<string, Tone> = {
   PAID: 'green',
 };
 
-export function Badge({ status, tone, children }: { status?: string; tone?: Tone; children?: ReactNode }) {
+export function Badge({ status, tone, children, className }: { status?: string; tone?: Tone; children?: ReactNode; className?: string }) {
   const t = tone ?? (status ? statusTone[status] ?? 'slate' : 'slate');
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium ${tones[t]}`}
+         className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium ${tones[t]} ${className ?? ''}`}
     >
       {children ?? (status ? status.replace(/_/g, ' ') : '—')}
     </span>

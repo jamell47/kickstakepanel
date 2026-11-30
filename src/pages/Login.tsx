@@ -19,8 +19,43 @@ export default function LoginPage() {
     try {
       await login(email, password);
     } catch (err: unknown) {
-      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
-      setError(msg ?? 'Login failed. Check your credentials.');
+      const axiosErr = err as { 
+        response?: { 
+          status: number; 
+          data?: { message?: string } 
+        };
+        message?: string;
+        code?: string;
+      };
+      
+      // Handle different error scenarios
+      if (axiosErr.response) {
+        // Server returned an error response
+        const msg = axiosErr.response.data?.message;
+        switch (axiosErr.response.status) {
+          case 401:
+            setError(msg ?? 'Invalid email or password.');
+            break;
+          case 403:
+            setError(msg ?? 'Access denied. Only admin accounts can log in.');
+            break;
+          case 422:
+            setError(msg ?? 'Please enter both email and password.');
+            break;
+          default:
+            setError(msg ?? 'Login failed. Please try again.');
+        }
+      } else if (axiosErr.code === 'ERR_NETWORK' || !axiosErr.response) {
+        // Network error - server unreachable
+        setError(
+          'Cannot connect to server. Please ensure:\n' +
+          '• The backend is running (npm run dev)\n' +
+          '• The API URL is correct (VITE_API_BASE_URL)\n' +
+          '• CORS is configured for this origin'
+        );
+      } else {
+        setError(axiosErr.message ?? 'Login failed. Check your credentials.');
+      }
     } finally {
       setLoading(false);
     }
@@ -73,7 +108,7 @@ export default function LoginPage() {
             </div>
 
             {error && (
-              <div className="rounded-xl border border-danger-500/30 bg-danger-500/10 px-4 py-3 text-sm text-danger-400">
+              <div className="rounded-xl border border-danger-500/30 bg-danger-500/10 px-4 py-3 text-sm text-danger-400 whitespace-pre-line">
                 {error}
               </div>
             )}
@@ -86,6 +121,11 @@ export default function LoginPage() {
           <p className="mt-6 text-center text-xs text-slate-500">
             Only users with the ADMIN role can access this dashboard.
           </p>
+          {import.meta.env.DEV && (
+            <p className="mt-2 text-center text-xs text-slate-600">
+              API: {import.meta.env.VITE_API_BASE_URL || 'https://adminkickstake.onrender.com/api'}
+            </p>
+          )}
         </div>
       </motion.div>
     </div>
